@@ -23,10 +23,15 @@ public static partial class Sessions
     /// objects being edited are left as they are. Does nothing inside
     /// <see cref="RevealOutside"/>. Runs by itself after every Rhino command; code that shows or
     /// unlocks objects outside a command can call it. Returns how many objects were put back.
+    /// <para>Only the objects Rhino has reported as made, replaced, brought back, shown or unlocked
+    /// since the last check are looked at, so a command that changes none costs next to nothing,
+    /// however large the model or the block. A headless document reports nothing, so there every
+    /// held object is looked at.</para>
     /// </summary>
     public static int HoldOutside(RhinoDoc doc)
     {
         if (!States.TryGetValue(doc.RuntimeSerialNumber, out var state) || state.Busy || state.Revealed > 0) return 0;
+        if (state.Loose.Count == 0 && !doc.IsHeadless) return 0;
         var top = state.Levels[^1];
 
         // What each object outside should be. A level inside another has the last word.
@@ -45,14 +50,17 @@ public static partial class Sessions
         foreach (var t in top.Temps) held.Remove(t.Id);
         foreach (var a in top.Adopted) held.Remove(a.Copy);
         foreach (var id in top.ReleasedCopies) held.Remove(id); // just moved out: the user's to place
-        if (held.Count == 0) return 0;
-
-        // Only visible, unlocked objects can need putting back, and during an edit those are few.
-        var back = doc.Objects.GetObjectList(new ObjectEnumeratorSettings
-            {
-                NormalObjects = true, LockedObjects = false, HiddenObjects = false, IncludeLights = true,
-            })
-            .Where(o => o.IsNormal && held.ContainsKey(o.Id)).Select(o => o.Id).ToList();
+        var back = new List<Guid>();
+        var unreachable = new List<Guid>();
+        foreach (var id in doc.IsHeadless ? (IEnumerable<Guid>)held.Keys : state.Loose)
+        {
+            if (!held.ContainsKey(id) || doc.Objects.FindId(id) is not { IsDeleted: false } o) continue;
+            if (o.IsNormal) back.Add(id);
+            // Shown or unlocked, but its layer still keeps it out of reach: look again next time.
+            else if (o.Attributes.Mode == ObjectMode.Normal) unreachable.Add(id);
+        }
+        state.Loose.Clear();
+        state.Loose.UnionWith(unreachable);
         if (back.Count == 0) return 0;
 
         using (Quiet(state))
@@ -65,6 +73,13 @@ public static partial class Sessions
             NoteAbove(doc, state, top);
         }
         return back.Count;
+    }
+
+    /// <summary>Remembers an object a command may have left within reach. Our own changes do not count.</summary>
+    private static void NoteLoose(RhinoDoc? doc, Guid id)
+    {
+        if (doc is not null && States.TryGetValue(doc.RuntimeSerialNumber, out var state) && !state.Busy)
+            state.Loose.Add(id);
     }
 
     private static void NoteHeld(Level level, IEnumerable<RhinoObject> everything)

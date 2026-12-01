@@ -6,8 +6,9 @@ using static BlockTree.Tests.Scene;
 namespace BlockTree.Tests;
 
 /// <summary>
-/// Show and Unlock during a session. Headless documents raise no command events, so these do what
-/// the commands do and then call <see cref="Sessions.HoldOutside"/>; the commands themselves are
+/// Show and Unlock during a session. Headless documents raise no command or object events, so these
+/// do what the commands do and then call <see cref="Sessions.HoldOutside"/>, which there looks at
+/// every held object. The commands themselves, and finding what changed from Rhino's events, are
 /// tried in a Rhino window.
 /// </summary>
 public static class HoldTests
@@ -118,6 +119,39 @@ public static class HoldTests
         Check.Equal(ObjectMode.Normal, doc.Objects.FindId(movedOut).Attributes.Mode, "what moved out stays within reach");
         Sessions.Cancel(doc);
         Check.Equal("seat lamp chair", string.Join(" ", Names(doc.InstanceDefinitions.Find("Room"))), "cancel put the block back");
+    }
+
+    [Test]
+    public static void ShownOnAHiddenLayerIsHeldOnceTheLayerComesBack(RhinoDoc doc, Action<string> note)
+    {
+        var (root, free, _, _) = Build(doc);
+        int index = doc.Layers.Add(new Layer { Name = "away" });
+        var attributes = doc.Objects.FindId(free).Attributes.Duplicate();
+        attributes.LayerIndex = index;
+        doc.Objects.ModifyAttributes(free, attributes, true);
+        Sessions.OpenObject(doc, root, Outside.Lock, mode: OpenMode.Copy);
+        doc.Layers[index].IsVisible = false;
+        doc.Objects.Unlock(free, true);
+        Sessions.HoldOutside(doc);
+        doc.Layers[index].IsVisible = true;
+        Sessions.HoldOutside(doc);
+        Check.Equal(ObjectMode.Locked, doc.Objects.FindId(free).Attributes.Mode, "locked again");
+        Sessions.Cancel(doc);
+    }
+
+    [Test]
+    public static void AnOutsideObjectBroughtBackFromDeletionIsHeld(RhinoDoc doc, Action<string> note)
+    {
+        var (root, free, _, _) = Build(doc);
+        Sessions.OpenObject(doc, root, Outside.Lock, mode: OpenMode.Copy);
+        doc.Objects.Unlock(free, true);
+        var gone = doc.Objects.FindId(free);
+        Check.That(doc.Objects.Delete(gone, true), "deleted while unlocked");
+        Check.Equal(0, Sessions.HoldOutside(doc), "nothing to put back while it is deleted");
+        Check.That(doc.Objects.Undelete(gone.RuntimeSerialNumber), "brought back");
+        Check.Equal(1, Sessions.HoldOutside(doc), "held again");
+        Check.Equal(ObjectMode.Locked, doc.Objects.FindId(free).Attributes.Mode, "locked");
+        Sessions.Cancel(doc);
     }
 
     [Test]

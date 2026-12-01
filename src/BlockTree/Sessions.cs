@@ -146,6 +146,11 @@ public static partial class Sessions
         public bool Busy;
         /// <summary>Above zero while the outside is revealed on purpose (<see cref="RevealOutside"/>).</summary>
         public int Revealed;
+        /// <summary>
+        /// Objects made, replaced, brought back, shown or unlocked since the outside was last
+        /// checked; the only ones <see cref="HoldOutside"/> has to look at.
+        /// </summary>
+        public HashSet<Guid> Loose = new();
         /// <summary>The undo record that opened the session; undoing it leaves the session.</summary>
         public uint Barrier = uint.MaxValue;
     }
@@ -1213,6 +1218,8 @@ public static partial class Sessions
         RhinoDoc.CloseDocument += OnClose;
         RhinoDoc.BeginSaveDocument += OnBeginSave;
         RhinoDoc.EndSaveDocument += OnEndSave;
+        RhinoDoc.AddRhinoObject += OnAdded;
+        RhinoDoc.UndeleteRhinoObject += OnAdded;
         RhinoDoc.ReplaceRhinoObject += OnReplaced;
         RhinoDoc.DeleteRhinoObject += OnDeleted;
         RhinoDoc.ModifyObjectAttributes += OnAttributes;
@@ -1233,6 +1240,8 @@ public static partial class Sessions
         RhinoDoc.CloseDocument -= OnClose;
         RhinoDoc.BeginSaveDocument -= OnBeginSave;
         RhinoDoc.EndSaveDocument -= OnEndSave;
+        RhinoDoc.AddRhinoObject -= OnAdded;
+        RhinoDoc.UndeleteRhinoObject -= OnAdded;
         RhinoDoc.ReplaceRhinoObject -= OnReplaced;
         RhinoDoc.DeleteRhinoObject -= OnDeleted;
         RhinoDoc.ModifyObjectAttributes -= OnAttributes;
@@ -1284,12 +1293,28 @@ public static partial class Sessions
         }
     }
 
-    private static void OnReplaced(object? sender, RhinoReplaceObjectEventArgs e) => TempChanged(e.Document, e.ObjectId);
+    // These run for every object Rhino touches, so they do nothing at all while nothing is open.
+    private static void OnAdded(object? sender, RhinoObjectEventArgs e)
+    {
+        if (States.Count > 0) NoteLoose(e.TheObject?.Document, e.ObjectId);
+    }
+
+    private static void OnReplaced(object? sender, RhinoReplaceObjectEventArgs e)
+    {
+        if (States.Count == 0) return;
+        NoteLoose(e.Document, e.ObjectId);
+        TempChanged(e.Document, e.ObjectId);
+    }
 
     private static void OnDeleted(object? sender, RhinoObjectEventArgs e) => TempChanged(e.TheObject?.Document, e.ObjectId);
 
     private static void OnAttributes(object? sender, RhinoModifyObjectAttributesEventArgs e)
-        => TempChanged(e.Document, e.RhinoObject.Id);
+    {
+        if (States.Count == 0) return;
+        // Show, Unlock, Isolate and their undo all arrive here, with the object's new mode.
+        if (e.NewAttributes.Mode == ObjectMode.Normal) NoteLoose(e.Document, e.RhinoObject.Id);
+        TempChanged(e.Document, e.RhinoObject.Id);
+    }
 
     private static void OnSelected(object? sender, RhinoObjectSelectionEventArgs e)
     {

@@ -73,6 +73,9 @@ is hidden or locked again: what the session holds, and what was already hidden o
 opened. The objects being edited are left alone, as are objects drawn or moved out during the level. Code
 that shows or unlocks objects without a command calls `Sessions.HoldOutside`; `RevealOutside` suspends it.
 Turning a layer on or unlocking one is not reversed.
+Rhino reports every object it shows, unlocks, adds, replaces or brings back, so only those are checked and
+the cost does not grow with the size of the model or the block. Headless documents report nothing; there
+every held object is checked.
 
 **Save** one level: apply the write rules above, remove the temporary objects, restore the earlier hidden
 and locked states. Model-space objects added during the level go into it, if they are visible and
