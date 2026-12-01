@@ -57,7 +57,7 @@ A complete small plugin is in [examples/BlockEditExample](examples/BlockEditExam
 
 Young software that changes models: keep backups while you evaluate it.
 
-- Rhino 8.37 and Rhino 9.1 on Windows: 116 checks pass in each.
+- Rhino 8.37 and Rhino 9.1 on Windows: 121 checks pass in each.
 - Rhino 7 is not supported. Mac is not tested.
 
 ## Build and test

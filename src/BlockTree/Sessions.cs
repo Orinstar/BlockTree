@@ -129,6 +129,8 @@ public static partial class Sessions
         public HashSet<int> ToHide = new();
         /// <summary>Every object in the document when the level opened. Only objects made later can go into the block.</summary>
         public HashSet<Guid> Existing = new();
+        /// <summary>What was already hidden or locked when the level opened, and which of the two.</summary>
+        public Dictionary<Guid, ObjectMode> WasHeld = new();
         /// <summary>Serial numbers of the copies in the levels above, to notice changes made to them from here.</summary>
         public Dictionary<Guid, uint> Above = new();
     }
@@ -142,6 +144,8 @@ public static partial class Sessions
         public uint ClearFrom = uint.MaxValue;
         /// <summary>True while BlockTree itself changes the document, so its own changes are not taken as edits.</summary>
         public bool Busy;
+        /// <summary>Above zero while the outside is revealed on purpose (<see cref="RevealOutside"/>).</summary>
+        public int Revealed;
         /// <summary>The undo record that opened the session; undoing it leaves the session.</summary>
         public uint Barrier = uint.MaxValue;
     }
@@ -329,6 +333,7 @@ public static partial class Sessions
 
             var everything = Everything(doc);
             level.Existing = everything.Select(o => o.Id).ToHashSet();
+            NoteHeld(level, everything);
             var visible = everything.Where(o => o.IsNormal && o.Id != objectId).Select(o => o.Id).ToList();
             state.Levels.Add(level);
             level.Changed = visible;
@@ -1212,6 +1217,7 @@ public static partial class Sessions
         RhinoDoc.DeleteRhinoObject += OnDeleted;
         RhinoDoc.ModifyObjectAttributes += OnAttributes;
         RhinoDoc.SelectObjects += OnSelected;
+        Rhino.Commands.Command.EndCommand += OnEndCommand;
     }
 
     /// <summary>
@@ -1231,6 +1237,7 @@ public static partial class Sessions
         RhinoDoc.DeleteRhinoObject -= OnDeleted;
         RhinoDoc.ModifyObjectAttributes -= OnAttributes;
         RhinoDoc.SelectObjects -= OnSelected;
+        Rhino.Commands.Command.EndCommand -= OnEndCommand;
         RhinoApp.Idle -= AfterFileSave;
         RhinoApp.Idle -= HideChanged;
         RhinoApp.Idle -= OnIdle;

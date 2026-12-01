@@ -156,8 +156,13 @@ public static partial class Sessions
             MarkChangedAbove(doc, state, level);
             Restore(doc, level, openedToo: false);
         }
+        state.Revealed++;
+        bool done = false;
         return new Hidden(() =>
         {
+            if (done) return;
+            done = true;
+            state.Revealed--;
             if (!States.TryGetValue(doc.RuntimeSerialNumber, out var s) || !s.Levels.Contains(level)) return;
             using (NoUndo(doc))
             using (Quiet(s))

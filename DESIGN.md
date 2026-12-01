@@ -67,6 +67,13 @@ their own keys under their own prefix. The library copies them and does not read
 levels above, hide the opened object, lock or hide the rest, and record every change in
 `BlockTree.Session`. Nested blocks stay blocks, so a level copies only what is directly in it.
 
+**Holding the outside.** Rhino's Show, Unlock and similar commands reach everything, including what a
+session holds. When a command ends, anything outside the current level that has become visible and unlocked
+is hidden or locked again: what the session holds, and what was already hidden or locked when the level
+opened. The objects being edited are left alone, as are objects drawn or moved out during the level. Code
+that shows or unlocks objects without a command calls `Sessions.HoldOutside`; `RevealOutside` suspends it.
+Turning a layer on or unlocking one is not reversed.
+
 **Save** one level: apply the write rules above, remove the temporary objects, restore the earlier hidden
 and locked states. Model-space objects added during the level go into it, if they are visible and
 unlocked. A level saved with nothing changed writes nothing.

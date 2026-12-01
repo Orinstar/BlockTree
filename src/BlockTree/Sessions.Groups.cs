@@ -78,6 +78,7 @@ public static partial class Sessions
 
             var everything = Everything(doc);
             level.Existing = everything.Select(o => o.Id).ToHashSet();
+            NoteHeld(level, everything);
             var ids = inside.Select(o => o.Id).ToHashSet();
             var visible = everything.Where(o => o.IsNormal && !ids.Contains(o.Id)).Select(o => o.Id).ToList();
             foreach (var o in inside) level.Temps.Add(new Temp { Id = o.Id });

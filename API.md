@@ -17,6 +17,7 @@ throw `BlockTreeException`. The source comments give the full detail.
 | `CurrentObjects(doc)`, `IsTemporary(obj)` | The editable objects of the current level |
 | `Add(doc, ids)`, `Release(doc, ids)`, `RevealOutside(doc)` | Move objects into or out of the level |
 | `SetOutside(doc, Outside.Lock or Outside.Hide)` | How everything outside is held |
+| `HoldOutside(doc)`, `KeepOutsideHeld` | Put the outside back after Show or Unlock; runs by itself after each Rhino command |
 | `CurrentOtherUses(doc)`, `CurrentIsShared(doc)` | Whether saving changes other places too |
 | `MakeCurrentUnique(doc, name)`, `SuggestUniqueName(doc)` | Save into a new block used only here |
 | `RenameCurrent(doc, name)`, `SetCurrentOrigin(doc, point)` | Applied when the level is saved |
