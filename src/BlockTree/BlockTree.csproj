@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BlockTree: the shared organization core for nested blocks and groups.
+    One net8.0 build loads in Rhino 8 and Rhino 9.
+    Check against Rhino 9's API with: dotnet build -p:RhinoCommonVersion=9.0.26300.9401
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>BlockTree</RootNamespace>
+    <Description>Nested blocks and groups in Rhino: walking, writing and in-place edit sessions. Began from the work of wucl12 (Block Edit New). Written by Claude under Orinstar's direction.</Description>
+    <Authors>Orinstar</Authors>
+    <Company>Orinstar</Company>
+    <Copyright>Copyright (c) 2026 Orinstar</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- Raised whenever the public surface or behaviour changes. See PLUGINS.md. -->
+    <Version>1.4.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RhinoCommonVersion Condition="'$(RhinoCommonVersion)' == ''">8.19.25132.1001</RhinoCommonVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="RhinoCommon" Version="$(RhinoCommonVersion)" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

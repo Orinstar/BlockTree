@@ -1,0 +1,14 @@
+# Build output
+bin/
+obj/
+tests/bin/
+
+# Rhino files made by tests or benches, and Rhino's backups
+*.3dm
+*.3dmbak
+*.rhl
+
+# Editors
+.vs/
+.vscode/
+*.user

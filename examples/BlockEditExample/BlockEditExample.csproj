@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The smallest useful plugin on BlockTree: open a block, save, cancel. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <TargetExt>.rhp</TargetExt>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <BlockTreeSource>$(MSBuildThisFileDirectory)..\..\src\BlockTree\</BlockTreeSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="RhinoCommon" Version="8.19.25132.1001" ExcludeAssets="runtime" />
+    <!-- BlockTree is compiled into this plugin. -->
+    <Compile Include="$(BlockTreeSource)**\*.cs" Exclude="$(BlockTreeSource)obj\**;$(BlockTreeSource)bin\**"
+             LinkBase="BlockTree" />
+  </ItemGroup>
+</Project>

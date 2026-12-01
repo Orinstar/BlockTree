@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests that run inside a live Rhino (8 or 9) through RhinoAI: see tests/run-in-rhino.cs.
+    Each test gets its own headless document, so the open model is never touched.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>BlockTree.Tests</RootNamespace>
+    <RhinoCommonVersion Condition="'$(RhinoCommonVersion)' == ''">8.19.25132.1001</RhinoCommonVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="RhinoCommon" Version="$(RhinoCommonVersion)" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\BlockTree\BlockTree.csproj" />
+  </ItemGroup>
+</Project>
