@@ -68,6 +68,89 @@ public static class SessionTests
         CheckRestored(doc, s);
     }
 
+    private static ObjectAttributes Stored(RhinoDoc doc, string block, string name)
+        => doc.InstanceDefinitions.Find(block).GetObjects().Single(o => o.Attributes.Name == name).Attributes;
+
+    [Test]
+    public static void AttributeOverridesChangedInAnEditAreSaved(RhinoDoc doc, Action<string> note)
+    {
+        var s = Build(doc);
+        int other = doc.Layers.Add(new Layer { Name = "Other" });
+        Sessions.OpenObject(doc, s.A);
+        var wall = Temp(doc, "wall");
+        var a = wall.Attributes.Duplicate();
+        a.PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject;
+        a.PlotWeight = 0.5;
+        a.ColorSource = ObjectColorSource.ColorFromObject;
+        a.ObjectColor = System.Drawing.Color.Red;
+        a.LayerIndex = other;
+        a.SetUserString("note", "edited");
+        doc.Objects.ModifyAttributes(wall, a, true);
+        var result = Sessions.Save(doc);
+        Check.That(result.Saved, "an attribute change alone is written");
+        var stored = Stored(doc, "Building", "wall");
+        Check.Equal("PlotWeightFromObject", stored.PlotWeightSource.ToString(), "print width source");
+        Check.Near(0.5, stored.PlotWeight, "print width");
+        Check.Equal("ColorFromObject", stored.ColorSource.ToString(), "colour source");
+        Check.Equal(other, stored.LayerIndex, "layer");
+        Check.Equal("edited", stored.GetUserString("note"), "user text");
+        Check.Equal("room1 room2 wall", string.Join(" ", Names(doc.InstanceDefinitions.Find("Building"))), "contents and order kept");
+        CheckRestored(doc, s);
+    }
+
+    [Test]
+    public static void ReturningAnOverrideToByLayerIsSaved(RhinoDoc doc, Action<string> note)
+    {
+        var s = Build(doc);
+        Sessions.OpenObject(doc, s.A);
+        var wall = Temp(doc, "wall");
+        var a = wall.Attributes.Duplicate();
+        a.PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject;
+        a.PlotWeight = 0.5;
+        doc.Objects.ModifyAttributes(wall, a, true);
+        Sessions.Save(doc);
+        Check.Equal("PlotWeightFromObject", Stored(doc, "Building", "wall").PlotWeightSource.ToString(), "override saved");
+
+        Sessions.OpenObject(doc, s.A);
+        wall = Temp(doc, "wall");
+        Check.Near(0.5, wall.Attributes.PlotWeight, "the copy carries the override");
+        a = wall.Attributes.Duplicate();
+        a.PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromLayer;
+        doc.Objects.ModifyAttributes(wall, a, true);
+        var result = Sessions.Save(doc);
+        Check.That(result.Saved, "returning to by layer is written");
+        Check.Equal("PlotWeightFromLayer", Stored(doc, "Building", "wall").PlotWeightSource.ToString(), "back to by layer");
+        CheckRestored(doc, s);
+    }
+
+    [Test]
+    public static void TextureMappingFollowsTheBlocksPlacement(RhinoDoc doc, Action<string> note)
+    {
+        var block = Define(doc, "Mapped", Item(Box(0), "crate"));
+        var member = block.GetObjects()[0];
+        member.SetTextureMapping(1, Rhino.Render.TextureMapping.CreateBoxMapping(Plane.WorldXY,
+            new Interval(0, 10), new Interval(0, 10), new Interval(0, 10), true));
+        member.CommitChanges();
+        // Placed turned a quarter and moved, so the block's own x is the model's y.
+        var placement = Transform.Translation(20, 0, 0) * Transform.Rotation(Math.PI / 2, Vector3d.ZAxis, Point3d.Origin);
+        var instance = Insert(doc, block, placement, "I");
+
+        Sessions.OpenObject(doc, instance);
+        var crate = Temp(doc, "crate");
+        crate.GetTextureMapping(1, out Transform whileEditing);
+        Check.Near(20, whileEditing.M03, "while editing the mapping sits where the copy is: x");
+        Check.Near(1, whileEditing.M10, "while editing the mapping is turned like the copy");
+
+        // Move the copy 5 along the model's x: that is 5 along the block's -y.
+        doc.Objects.Transform(crate.Id, Transform.Translation(5, 0, 0), true);
+        Check.That(Sessions.Save(doc).Saved, "saved");
+        var stored = doc.InstanceDefinitions.Find("Mapped").GetObjects()[0];
+        stored.GetTextureMapping(1, out Transform saved);
+        Check.Near(0, saved.M03, "saved mapping x in block coordinates");
+        Check.Near(-5, saved.M13, "saved mapping y in block coordinates");
+        Check.Near(1, saved.M00, "saved mapping not turned");
+    }
+
     [Test]
     public static void NestedEditGoesIntoTheRightBlockForEveryInstance(RhinoDoc doc, Action<string> note)
     {

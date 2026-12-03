@@ -86,6 +86,12 @@ public static partial class Sessions
         /// groups change, so a change of grouping is found by comparing with these.
         /// </summary>
         public int[] Groups = [];
+        /// <summary>
+        /// Headless documents only: the copy's attributes as they were made, to compare with. A live
+        /// document reports attribute changes as events instead (see AttributesChanged); a headless one
+        /// reports nothing.
+        /// </summary>
+        public string? Sig;
         /// <summary>Lazy levels: the member's own layer while it sits on the hidden layer; -1 if not picked.</summary>
         public int Layer = -1;
         /// <summary>Rhino would not make an editable copy. The member stays in the block as it is.</summary>
@@ -306,11 +312,12 @@ public static partial class Sessions
         int count = definition.ObjectCount;
         bool lazy = mode == OpenMode.Lazy || (mode == OpenMode.Auto && count >= LazyThreshold);
         // A lazy level reads nothing now; objects are read one by one as they are picked.
-        var items = lazy ? null : Definitions.Read(doc, definition);
+        IReadOnlyList<DefinitionItem>? items;
+        using (Diagnostics.Time("open: read block contents")) items = lazy ? null : Definitions.Read(doc, definition);
 
         bool first = state is null;
         state ??= new State();
-        if (first) AddBarrier(doc, state, definition.Name);
+        if (first) using (Diagnostics.Time("open: undo barrier")) AddBarrier(doc, state, definition.Name);
         var level = new Level
         {
             Path = path,
@@ -336,10 +343,14 @@ public static partial class Sessions
             RememberParentEdits(doc, parent);
             OpeningInside(doc, state, parent, [objectId]);
 
-            var everything = Everything(doc);
-            level.Existing = everything.Select(o => o.Id).ToHashSet();
-            NoteHeld(level, everything);
-            var visible = everything.Where(o => o.IsNormal && o.Id != objectId).Select(o => o.Id).ToList();
+            List<Guid> visible;
+            using (Diagnostics.Time("open: scan model"))
+            {
+                var everything = Everything(doc);
+                level.Existing = everything.Select(o => o.Id).ToHashSet();
+                NoteHeld(level, everything);
+                visible = everything.Where(o => o.IsNormal && o.Id != objectId).Select(o => o.Id).ToList();
+            }
             state.Levels.Add(level);
             level.Changed = visible;
             using (Diagnostics.Time("open: record")) Save(doc, state); // written down before anything changes
@@ -351,7 +362,7 @@ public static partial class Sessions
             // Lazy: nothing is copied; the block stays on screen and objects are copied out when picked.
             if (!lazy) AddTemps(doc, state, level, items!, Enumerable.Range(0, count).ToList());
             level.Baseline = RhinoObject.NextRuntimeSerialNumber;
-            NoteAbove(doc, state, level);
+            using (Diagnostics.Time("open: note levels above")) NoteAbove(doc, state, level);
             using (Diagnostics.Time("open: record")) Save(doc, state);
         }
         catch (Exception e) when (state.Levels.Contains(level))
@@ -360,7 +371,7 @@ public static partial class Sessions
             Close(doc, save: false);
             throw new BlockTreeException($"Block '{definition.Name}' could not be opened: {e.Message}");
         }
-        doc.Views.Redraw();
+        using (Diagnostics.Time("open: redraw")) doc.Views.Redraw();
         return Describe(doc, level);
     }
 
@@ -461,9 +472,20 @@ public static partial class Sessions
             }
             else id = doc.Objects.Add(copyOf[p], a);
             level.Temps[p].Id = id;
-            if (level.Lazy) level.Positions[id] = p;
+            // Every level keeps this: a lazy one needs it to hide originals, and any level needs it to
+            // know which copy an attribute change was made on (see AttributesChanged).
+            if (id != Guid.Empty) level.Positions[id] = p;
             var made = id == Guid.Empty ? null : doc.Objects.FindId(id);
+            // The geometry has just been moved into the model's coordinates; so must its texture mappings,
+            // or the textures slide off their objects. Done before the serial number is read.
+            // (Nothing to do when the block sits at the origin: its space is the model's.)
+            if (made is not null && !level.ToWorld.IsIdentity && items[p]!.Mappings is { } mappings)
+            {
+                foreach (var m in mappings) made.SetTextureMapping(m.Channel, m.Mapping, level.ToWorld * m.ObjectTransform);
+                made.CommitChanges();
+            }
             level.Temps[p].Serial = made?.RuntimeSerialNumber ?? 0;
+            if (made is not null && doc.IsHeadless) level.Temps[p].Sig = AttributeSignature(made.Attributes);
             level.Temps[p].Groups = made is null ? [] : GroupsOf(made);
             if (made is not null) continue;
             level.Temps[p].Unavailable = true;
@@ -969,7 +991,8 @@ public static partial class Sessions
             var obj = t.Id == Guid.Empty ? null : doc.Objects.FindId(t.Id);
             if (obj is null || obj.IsDeleted) { changed = true; continue; }
             kept.Add(i);
-            if (!t.Modified && obj.RuntimeSerialNumber == t.Serial && GroupsOf(obj).SequenceEqual(t.Groups))
+            if (!t.Modified && obj.RuntimeSerialNumber == t.Serial && GroupsOf(obj).SequenceEqual(t.Groups)
+                && (t.Sig is null || t.Sig == AttributeSignature(obj.Attributes)))
             {
                 items.Add(item);
                 continue;
@@ -1086,15 +1109,42 @@ public static partial class Sessions
         }
     }
 
+    /// <summary>
+    /// What matters about an object's attributes when comparing a copy with itself a moment ago: all the
+    /// overrides and settings a user can change, and the user text, but not the temporary tag or the mode
+    /// (hidden, locked), which are not stored with the block.
+    /// </summary>
+    internal static string AttributeSignature(ObjectAttributes a)
+    {
+        var s = new System.Text.StringBuilder(256);
+        s.Append(a.LayerIndex).Append('|').Append(a.Name).Append('|')
+            .Append((int)a.ColorSource).Append(':').Append(a.ObjectColor.ToArgb()).Append('|')
+            .Append((int)a.PlotColorSource).Append(':').Append(a.PlotColor.ToArgb()).Append('|')
+            .Append((int)a.LinetypeSource).Append(':').Append(a.LinetypeIndex).Append('|')
+            .Append((int)a.PlotWeightSource).Append(':').Append(a.PlotWeight.ToString("R")).Append('|')
+            .Append((int)a.MaterialSource).Append(':').Append(a.MaterialIndex).Append('|')
+            .Append((int)a.ObjectDecoration).Append('|').Append(a.DisplayOrder).Append('|')
+            .Append(a.CastsShadows).Append(a.ReceivesShadows).Append('|')
+            .Append(a.WireDensity).Append('|');
+        var strings = a.GetUserStrings();
+        foreach (var key in strings.AllKeys.Where(k => k is not null && k != TempKey).Order()!)
+            s.Append(key).Append('=').Append(strings[key]).Append(';');
+        return s.ToString();
+    }
+
     private static DefinitionItem Stored(RhinoObject obj, Level level)
     {
         var a = obj.Attributes.Duplicate();
         a.DeleteUserString(TempKey);
         a.Mode = ObjectMode.Normal;
+        // Texture mappings go back into the block's own coordinates along with the geometry.
+        var mappings = a.HasMapping && !level.FromWorld.IsIdentity ? Definitions.MappingsOf(obj) : null;
+        mappings = mappings?.Select(m => m with { ObjectTransform = level.FromWorld * m.ObjectTransform }).ToList();
         if (obj is InstanceObject instance)
             return new DefinitionItem(new InstanceReferenceGeometry(instance.InstanceDefinition.Id,
-                level.FromWorld * instance.InstanceXform), a);
-        return new DefinitionItem(Geometry.Move(obj.Geometry.Duplicate(), level.FromWorld), a);
+                level.FromWorld * instance.InstanceXform), a) { Mappings = mappings, RemapMappings = mappings is not null };
+        return new DefinitionItem(Geometry.Move(obj.Geometry.Duplicate(), level.FromWorld), a)
+            { Mappings = mappings, RemapMappings = mappings is not null };
     }
 
     /// <summary>
@@ -1314,6 +1364,21 @@ public static partial class Sessions
         // Show, Unlock, Isolate and their undo all arrive here, with the object's new mode.
         if (e.NewAttributes.Mode == ObjectMode.Normal) NoteLoose(e.Document, e.RhinoObject.Id);
         TempChanged(e.Document, e.RhinoObject.Id);
+        // A change of mode alone (hide, lock, show, unlock) is not an edit of the object.
+        if (e.OldAttributes.Mode == e.NewAttributes.Mode) AttributesChanged(e.Document, e.RhinoObject.Id);
+    }
+
+    /// <summary>
+    /// A copy's attributes were changed (layer, colour, linetype, print width, name, user text and so
+    /// on). Rhino gives the object the same serial number when this happens, so serial numbers alone
+    /// cannot show it; mark the copy as edited, so that it is stored when the level is saved.
+    /// </summary>
+    private static void AttributesChanged(RhinoDoc? doc, Guid id)
+    {
+        if (doc is null || !States.TryGetValue(doc.RuntimeSerialNumber, out var state) || state.Busy) return;
+        foreach (var level in state.Levels)
+            if (level.Positions.TryGetValue(id, out int p) && p < level.Temps.Count && level.Temps[p].Id == id)
+                level.Temps[p].Modified = true;
     }
 
     private static void OnSelected(object? sender, RhinoObjectSelectionEventArgs e)

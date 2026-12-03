@@ -3,11 +3,29 @@ using System.Text.RegularExpressions;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry;
+using Rhino.Render;
 
 namespace BlockTree;
 
+/// <summary>
+/// One texture mapping on an object: the channel, the mapping, and the object transform Rhino keeps
+/// with it (the move the object has made since the mapping was applied, which keeps the texture on it).
+/// </summary>
+public sealed record MappingRef(int Channel, TextureMapping Mapping, Transform ObjectTransform);
+
 /// <summary>One object to store in a definition, in definition coordinates.</summary>
-public sealed record DefinitionItem(GeometryBase Geometry, ObjectAttributes Attributes);
+/// <remarks>
+/// <see cref="Mappings"/> are the object's texture mappings as <see cref="Definitions.Read(RhinoDoc, InstanceDefinition)"/>
+/// found them. The attributes already carry them, so writing the item back unchanged keeps them. Only an
+/// item made with <see cref="RemapMappings"/> set has them written again after it is stored, with the
+/// transforms given here: that is how an object moved out of a placed block into the block's own
+/// coordinates keeps its textures where they were.
+/// </remarks>
+public sealed record DefinitionItem(GeometryBase Geometry, ObjectAttributes Attributes)
+{
+    public IReadOnlyList<MappingRef>? Mappings { get; init; }
+    public bool RemapMappings { get; init; }
+}
 
 /// <summary>
 /// Reads and writes block definitions. Every write goes through here, so the rules in
@@ -42,7 +60,34 @@ public static partial class Definitions
         foreach (int g in groups.Read(attributes.GetUserString(GroupRecord.Key), createMissingGroups))
             if (!live.Contains(g)) attributes.AddToGroup(g);
         groups.KeepOnlyMissing(attributes);
-        return new DefinitionItem(obj.Geometry, attributes);
+        return new DefinitionItem(obj.Geometry, attributes) { Mappings = attributes.HasMapping ? MappingsOf(obj) : null };
+    }
+
+    /// <summary>The texture mappings on an object, or null when it has none.</summary>
+    internal static List<MappingRef>? MappingsOf(RhinoObject obj)
+    {
+        var channels = obj.GetTextureChannels();
+        if (channels is not { Length: > 0 }) return null;
+        var found = new List<MappingRef>(channels.Length);
+        foreach (int channel in channels)
+            if (obj.GetTextureMapping(channel, out Transform xf) is { } mapping)
+                found.Add(new MappingRef(channel, mapping, xf));
+        return found.Count > 0 ? found : null;
+    }
+
+    /// <summary>Sets the mappings of the items that ask for it on the objects now stored for them.</summary>
+    private static void ApplyMappings(InstanceDefinition definition, IReadOnlyList<DefinitionItem> items)
+    {
+        if (!items.Any(i => i.RemapMappings && i.Mappings is not null)) return;
+        var stored = definition.GetObjects();
+        if (stored.Length != items.Count)
+            throw new BlockTreeException($"Block '{definition.Name}' was stored with a different number of objects.");
+        for (int i = 0; i < stored.Length; i++)
+        {
+            if (!items[i].RemapMappings || items[i].Mappings is not { } maps) continue;
+            foreach (var m in maps) stored[i].SetTextureMapping(m.Channel, m.Mapping, m.ObjectTransform);
+            stored[i].CommitChanges();
+        }
     }
 
     /// <summary>Replaces a definition's contents. Its id, name and every instance are kept.</summary>
@@ -61,6 +106,7 @@ public static partial class Definitions
         if (!doc.InstanceDefinitions.ModifyGeometry(definition.Index, prepared.Geometry, prepared.Attributes))
             throw new BlockTreeException($"Rhino could not change block '{definition.Name}'.");
         RestoreGroups(doc, doc.InstanceDefinitions[definition.Index], prepared.Groups);
+        ApplyMappings(doc.InstanceDefinitions[definition.Index], items);
     }
 
     /// <summary>A definition's contents with geometry copied, so they outlive a rewrite. Copies run in parallel.</summary>
@@ -85,6 +131,7 @@ public static partial class Definitions
         if (index < 0) throw new BlockTreeException($"Rhino could not create block '{name}'.");
         var created = doc.InstanceDefinitions[index];
         RestoreGroups(doc, created, prepared.Groups);
+        ApplyMappings(created, items);
         return created;
     }
 

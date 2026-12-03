@@ -33,7 +33,7 @@ throw `BlockTreeException`. The source comments give the full detail.
 
 | Member | What it does |
 |---|---|
-| `Read(doc, definition)` | Contents as `DefinitionItem(Geometry, Attributes)` |
+| `Read(doc, definition)` | Contents as `DefinitionItem(Geometry, Attributes)`; `Mappings` lists each object's texture mappings (`MappingRef`: channel, mapping, object transform). Set `RemapMappings` on an item you make from an object you moved yourself, and a write sets those mappings again after storing it |
 | `Write(doc, definition, items)` | Replace contents, keeping the ID, name and instances |
 | `Add(doc, name, description, items)` | A new definition |
 | `Copy(doc, definition[, name])` | A copy under a new name |

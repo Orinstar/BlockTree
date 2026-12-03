@@ -81,6 +81,19 @@ every held object is checked.
 and locked states. Model-space objects added during the level go into it, if they are visible and
 unlocked. A level saved with nothing changed writes nothing.
 
+**What counts as changed.** A copy is stored again when its geometry was replaced (new serial number), its
+groups changed, or its attributes changed. Rhino keeps the serial number when only attributes change (layer,
+colour, linetype, print width and every override, name, user text), so a live document's attribute events
+mark the copy as edited; a change of mode alone (hide, lock) is not an edit. Headless documents report no
+events, so there the attributes are compared with how they were when the copy was made.
+
+**Texture mappings** belong to an object together with a transform that moves the mapping with the object.
+Geometry is moved into the model's coordinates on open and back on save, so the mapping transforms are too:
+`ToWorld * transform` on open, `FromWorld * transform` on save, for objects that have mappings, in blocks not
+at the origin. Items read from a block carry `DefinitionItem.Mappings`; `RemapMappings` asks a write to set
+them again after the objects are stored. Without this the textures slide off their objects whenever the
+block is placed away from the origin, turned, scaled or mirrored.
+
 **Cancel** one level: discard its changes and restore states. Inner levels already saved stay saved.
 
 **Lazy open** (`OpenMode.Lazy`; `Auto` picks it for blocks of `Sessions.LazyThreshold` objects or more).
