@@ -152,7 +152,7 @@ public static class LazyTests
         var after = doc.InstanceDefinitions.Find("Room");
         Check.Equal("seat lamp table", string.Join(" ", Names(after)), "contents unchanged");
         Check.Equal("Default Default Default", Layers(after, doc), "layers restored");
-        doc.Objects.Delete(doc.Objects.GetObjectList(ObjectType.Brep).Single(o => o.Attributes.Name == "added").Id, true);
+        Check.That(!doc.Objects.GetObjectList(ObjectType.Brep).Any(o => o.Attributes.Name == "added"), "the object drawn in the level is gone with the cancel");
         CheckClean(doc, a, free);
     }
 

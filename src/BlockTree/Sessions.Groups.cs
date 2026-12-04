@@ -19,6 +19,7 @@ public static partial class Sessions
     /// </summary>
     public static EditLevel OpenGroup(RhinoDoc doc, int group, Outside? outside = null)
     {
+        if (!IsOpen(doc)) Recover(doc);
         if (IsOpenElsewhere(doc))
             throw new BlockTreeException("Another tool is editing a block in this document. Close it there first.");
         if (group < 0 || group >= doc.Groups.Count || doc.Groups.IsDeleted(group))
@@ -87,10 +88,14 @@ public static partial class Sessions
             Save(doc, state); // written down before anything changes
 
             ApplyOutside(doc, level);
-            foreach (var t in level.Temps)
+            for (int i = 0; i < level.Temps.Count; i++)
             {
+                var t = level.Temps[i];
                 ObjectState.RemoveFromGroup(doc, doc.Objects.FindId(t.Id), group);
                 var o = doc.Objects.FindId(t.Id);
+                // Found again by id when Rhino reports a change of attributes.
+                level.Positions[t.Id] = i;
+                if (doc.IsHeadless) t.Sig = AttributeSignature(o.Attributes);
                 t.Serial = o.RuntimeSerialNumber;
                 t.Groups = GroupsOf(o);
                 t.Before = ObjectState.Of(o);
@@ -121,7 +126,8 @@ public static partial class Sessions
     {
         obj = t.Id == Guid.Empty ? null : doc.Objects.FindId(t.Id);
         if (obj is { IsDeleted: true }) obj = null;
-        return obj is null || t.Modified || obj.RuntimeSerialNumber != t.Serial || !GroupsOf(obj).SequenceEqual(t.Groups);
+        return obj is null || t.Modified || obj.RuntimeSerialNumber != t.Serial || !GroupsOf(obj).SequenceEqual(t.Groups)
+            || (t.Sig is not null && t.Sig != AttributeSignature(obj.Attributes));
     }
 
     private static CloseResult CloseGroup(RhinoDoc doc, State state, Level level, bool save)
@@ -167,7 +173,13 @@ public static partial class Sessions
                     changed = true;
                     before.Add((released.Id, released.Before!.InGroup(level.Group)));
                 }
-                else members.Add(released.Id);
+                else
+                {
+                    var back = released.Id;
+                    if (released.Before is not null && HasChanged(doc, released, out _))
+                        back = ObjectState.Apply(doc, back, released.Before);
+                    members.Add(back);
+                }
             }
             if (save)
                 foreach (var obj in added)
@@ -179,10 +191,15 @@ public static partial class Sessions
             foreach (var id in members) doc.Groups.AddToGroup(level.Group, id);
             count = members.Count;
             var outside = new List<(Guid, ObjectState?)>();
-            if (!save) RemoveAdopted(doc, level);
+            if (!save)
+            {
+                foreach (var drawn in added) Erase(doc, drawn.Id);
+                RemoveAdopted(doc, level);
+            }
             else DropAdoptedOriginals(doc, level, outside);
 
             Restore(doc, level);
+            if (!save) SweepCreated(doc, state);
             state.Levels.RemoveAt(state.Levels.Count - 1);
             state.ClearFrom = Math.Min(state.ClearFrom, level.UndoStart);
 
@@ -203,7 +220,7 @@ public static partial class Sessions
                 foreach (var obj in added)
                     if (doc.Objects.FindId(obj.Id) is { IsDeleted: false } o)
                     {
-                        parent.Temps.Add(new Temp { Id = o.Id, Before = ObjectState.Of(o), Groups = GroupsOf(o) });
+                        parent.Temps.Add(new Temp { Id = o.Id, Serial = o.RuntimeSerialNumber, Before = ObjectState.Of(o), Groups = GroupsOf(o) });
                         parent.Existing.Add(o.Id);
                     }
             }

@@ -111,6 +111,7 @@ public static partial class Sessions
             if (UsedElsewhere(doc, state, above))
             {
                 above.UniqueName = FreeName(doc, state, doc.InstanceDefinitions.FindId(above.DefinitionId).Name, above);
+                level.MarkedAbove.Add(above);
                 others.Add(above.UniqueName);
             }
         return others;
@@ -132,13 +133,15 @@ public static partial class Sessions
     }
 
     /// <summary>
-    /// When saved, the block's origin moves to this world point. Nothing appears to move: every
-    /// placement of the block is shifted to match.
+    /// When saved, the block's origin moves to this world point. By default nothing appears to move:
+    /// every placement of the block is shifted to match. With <see cref="OriginChange.MoveObjects"/>
+    /// the placements stay and the objects move instead.
     /// </summary>
-    public static void SetCurrentOrigin(RhinoDoc doc, Point3d world)
+    public static void SetCurrentOrigin(RhinoDoc doc, Point3d world, OriginChange change = OriginChange.MoveOrigin)
     {
         var (_, level) = TopBlock(doc);
         level.NewOrigin = world;
+        level.NewOriginChange = change;
     }
 
     // ------------------------------------------------------------------ in and out of the level
@@ -196,10 +199,12 @@ public static partial class Sessions
                 || state.Levels.Any(l => l.Opened == id)) continue;
             found.Add(obj);
         }
-        if (!level.IsGroup)
+        // A group is saved into the block it is in, so that block is the one that must not hold itself.
+        var holder = level.IsGroup ? state.Levels.LastOrDefault(l => !l.IsGroup) : level;
+        if (holder is not null)
         {
             // Check everything before moving anything.
-            var definition = doc.InstanceDefinitions.FindId(level.DefinitionId);
+            var definition = doc.InstanceDefinitions.FindId(holder.DefinitionId);
             Definitions.RequireNoRecursion(doc, definition, found.OfType<InstanceObject>().Select(i =>
                 new DefinitionItem(new InstanceReferenceGeometry(i.InstanceDefinition.Id, i.InstanceXform), i.Attributes)));
         }

@@ -20,7 +20,7 @@ throw `BlockTreeException`. The source comments give the full detail.
 | `HoldOutside(doc)`, `KeepOutsideHeld` | Put the outside back after Show or Unlock; runs by itself after each Rhino command |
 | `CurrentOtherUses(doc)`, `CurrentIsShared(doc)` | Whether saving changes other places too |
 | `MakeCurrentUnique(doc, name)`, `SuggestUniqueName(doc)` | Save into a new block used only here |
-| `RenameCurrent(doc, name)`, `SetCurrentOrigin(doc, point)` | Applied when the level is saved |
+| `RenameCurrent(doc, name)`, `SetCurrentOrigin(doc, point, change)` | Applied when the level is saved. `change` is `OriginChange.MoveOrigin` (default: the origin moves, everything stays where it is) or `MoveObjects` (placements stay, the objects move) |
 | `UndoPending(doc)` | Closed sessions still have undo steps to make; do not delete definitions |
 | `Recover(doc)` | Repair a document whose session was cut short |
 | `SaveBlocksWithFile`, `LazyThreshold` | Settings |
@@ -38,7 +38,8 @@ throw `BlockTreeException`. The source comments give the full detail.
 | `Add(doc, name, description, items)` | A new definition |
 | `Copy(doc, definition[, name])` | A copy under a new name |
 | `Rename(doc, definition, name)` | Rename |
-| `ChangeOrigin(doc, definition, point)` | Move the origin; nothing appears to move |
+| `ChangeOrigin(doc, definition, point, change)` | Move the origin; by default nothing appears to move (`OriginChange.MoveOrigin`). `MoveObjects` leaves the placements and moves the objects. Texture mappings follow their objects. `RequireOriginChangeable` says beforehand whether it can be done |
+| `Sessions.AnyOpen` | True when any document has a session open: for event handlers that must do nothing otherwise |
 | `SetAttributes(doc, definitionObject, attributes)` | Change one object's attributes without a rewrite |
 | `RebuildGroups(doc, definition)` | Restore groups Rhino 8 dropped |
 | `Occurrences(definition, counts?)` | How many places show it |

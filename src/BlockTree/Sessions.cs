@@ -9,6 +9,15 @@ namespace BlockTree;
 /// <summary>What happens to everything outside the level being edited.</summary>
 public enum Outside { Lock, Hide }
 
+/// <summary>What moving a block's origin does. See <see cref="Definitions.ChangeOrigin"/>.</summary>
+public enum OriginChange
+{
+    /// <summary>The origin goes to the new point and everything stays where it is on screen.</summary>
+    MoveOrigin,
+    /// <summary>The placements stay and the objects move: the new point lands where the old origin was.</summary>
+    MoveObjects,
+}
+
 /// <summary>How a level's contents are made editable.</summary>
 public enum OpenMode
 {
@@ -45,6 +54,8 @@ public sealed record EditLevel(BlockPath? Path, InstanceDefinition? Definition, 
     public string? NewName { get; init; }
     /// <summary>Set when saving will move the block's origin to this world point.</summary>
     public Point3d? NewOrigin { get; init; }
+    /// <summary>What the pending <see cref="NewOrigin"/> does when saved.</summary>
+    public OriginChange NewOriginChange { get; init; }
 }
 
 /// <summary>What closing a level did.</summary>
@@ -110,8 +121,11 @@ public static partial class Sessions
         public string? GroupName;
         public bool IsGroup => Group >= 0;
         public string? UniqueName;
+        /// <summary>Levels above that this level's make unique marked for a copy, so that cancelling it can clear the marks.</summary>
+        public List<Level> MarkedAbove = new();
         public string? NewName;
         public Point3d? NewOrigin;
+        public OriginChange NewOriginChange;
         /// <summary>Objects moved in from outside: the hidden original and its editable copy.</summary>
         public List<(Guid Original, Guid Copy, bool WasOutside)> Adopted = new();
         /// <summary>Block levels: copies put outside for objects moved out of the level.</summary>
@@ -159,6 +173,25 @@ public static partial class Sessions
         public HashSet<Guid> Loose = new();
         /// <summary>The undo record that opened the session; undoing it leaves the session.</summary>
         public uint Barrier = uint.MaxValue;
+        /// <summary>Blocks made this session by saving a level as unique; see <see cref="SweepCreated"/>.</summary>
+        public List<Guid> Created = new();
+    }
+
+    /// <summary>
+    /// After a cancel: deletes the blocks this session made for a unique save that nothing uses any more
+    /// (the placement that pointed at one was a temporary copy that is gone). Blocks something still
+    /// uses, in the model or inside another block, stay.
+    /// </summary>
+    private static void SweepCreated(RhinoDoc doc, State state)
+    {
+        foreach (var id in state.Created.ToList())
+        {
+            if (doc.InstanceDefinitions.FindId(id) is not { IsDeleted: false } d) { state.Created.Remove(id); continue; }
+            bool used = d.GetReferences(0).Any(r => !r.IsDeleted)
+                        || (d.GetContainers() ?? []).Any(c => !c.IsDeleted && c.Id != id);
+            if (used) continue;
+            if (doc.InstanceDefinitions.Delete(d.Index, false, true)) state.Created.Remove(id);
+        }
     }
 
     private sealed record LevelRecord(Guid Opened, List<Guid> Changed, List<Guid> Temps, Outside Outside,
@@ -174,9 +207,19 @@ public static partial class Sessions
 
     public static bool IsOpen(RhinoDoc doc) => States.ContainsKey(doc.RuntimeSerialNumber);
 
+    /// <summary>True when any document has a session open. Cheap: for handlers that must do nothing otherwise.</summary>
+    public static bool AnyOpen => States.Count > 0;
+
     /// <summary>True when another tool (another copy of BlockTree) has a session open in this document.</summary>
     public static bool IsOpenElsewhere(RhinoDoc doc)
-        => !IsOpen(doc) && !string.IsNullOrEmpty(doc.Strings.GetValue(RecordKey));
+    {
+        if (IsOpen(doc)) return false;
+        var text = doc.Strings.GetValue(RecordKey);
+        if (string.IsNullOrEmpty(text)) return false;
+        // A record no copy of BlockTree is keeping alive was left by a session that was cut short.
+        try { return JsonSerializer.Deserialize<SessionRecord>(text) is { } r && Shared.LiveSessions.ContainsKey(Shared.Key(doc, r.Id)); }
+        catch (JsonException) { return false; }
+    }
 
     public static IReadOnlyList<EditLevel> Levels(RhinoDoc doc)
         => States.TryGetValue(doc.RuntimeSerialNumber, out var s)
@@ -210,6 +253,7 @@ public static partial class Sessions
             UniqueName = l.UniqueName,
             NewName = l.NewName,
             NewOrigin = l.NewOrigin,
+            NewOriginChange = l.NewOriginChange,
         };
     }
 
@@ -270,6 +314,8 @@ public static partial class Sessions
     public static EditLevel OpenObject(RhinoDoc doc, Guid objectId, Outside? outside = null,
         bool ignoreClaims = false, OpenMode mode = OpenMode.Auto)
     {
+        // A session left in the file by a crash, found when the plugin loaded after the file opened.
+        if (!IsOpen(doc)) Recover(doc);
         if (IsOpenElsewhere(doc))
             throw new BlockTreeException("Another tool is editing a block in this document. Close it there first.");
         var state = States.GetValueOrDefault(doc.RuntimeSerialNumber);
@@ -718,6 +764,8 @@ public static partial class Sessions
         if (!States.TryGetValue(doc.RuntimeSerialNumber, out var state))
             throw new BlockTreeException("Nothing is being edited.");
         var level = state.Levels[^1];
+        // Cancelled, the level takes back the copies it asked of the blocks above.
+        if (!save) foreach (var above in level.MarkedAbove) above.UniqueName = null;
         if (level.IsGroup) return CloseGroup(doc, state, level, save);
         if (doc.InstanceDefinitions.FindId(level.DefinitionId) is not { IsDeleted: false } definition)
         {
@@ -745,6 +793,8 @@ public static partial class Sessions
             if ((changed || unique is not null) && items.Count == 0)
                 throw new BlockTreeException($"Block '{definition.Name}' would be empty. Put something back, or cancel and delete the block itself.");
             if (changed) Definitions.RequireNoRecursion(doc, definition, items);
+            // A block that cannot have its origin moved is found out now, with nothing changed yet.
+            if (level.NewOrigin is not null && unique is null) Definitions.RequireOriginChangeable(definition);
             foreach (var wanted in new[] { unique, level.NewName })
                 if (wanted is not null && doc.InstanceDefinitions.Find(wanted) is { } taken && taken.Id != definition.Id)
                     throw new BlockTreeException($"There is already a block named '{wanted}'.");
@@ -765,6 +815,7 @@ public static partial class Sessions
                 var made = Definitions.Add(doc, unique, definition.Description, items!);
                 Definitions.CopyUserStrings(definition, made);
                 target = doc.InstanceDefinitions[made.Index];
+                state.Created.Add(target.Id);
                 moved = kept!.Select((old, now) => (old, now)).ToDictionary(x => x.old, x => x.now);
             }
             else if (changed)
@@ -786,7 +837,12 @@ public static partial class Sessions
             {
                 foreach (var t in level.Temps) Erase(doc, t.Id);
                 foreach (var id in absorb) Erase(doc, id);
-                if (!save) RemoveAdopted(doc, level);
+                if (!save)
+                {
+                    // What was drawn or pasted in the level goes with it, as the temporary copies do.
+                    foreach (var drawn in NewObjects(doc, level)) Erase(doc, drawn.Id);
+                    RemoveAdopted(doc, level);
+                }
                 else
                 {
                     if (outermost)
@@ -799,6 +855,7 @@ public static partial class Sessions
                 Remember(state, definition.Id, "Save block " + definition.Name, new ObjectsOp(outside));
             using (Diagnostics.Time("close: restore outside"))
                 Restore(doc, level);
+            if (!save) SweepCreated(doc, state);
 
             if (unique is not null)
             {
@@ -836,13 +893,17 @@ public static partial class Sessions
                     var serials = state.Levels.Where(l => l != level).SelectMany(l => l.Temps)
                         .Select(t => (Temp: t, Before: t.Id == Guid.Empty ? 0u : doc.Objects.FindId(t.Id)?.RuntimeSerialNumber ?? 0))
                         .ToList();
+                    // Refusals were met before anything changed, so what can still go wrong here has
+                    // changed the block, and undoing it is right.
+                    var how = level.NewOriginChange;
                     Remember(state, target.Id, "Move origin of " + target.Name,
-                        new OriginOp(target.Id, Point3d.Origin - (origin - Point3d.Origin)));
-                    try { Definitions.ChangeOrigin(doc, target, origin); }
+                        new OriginOp(target.Id, Point3d.Origin - (origin - Point3d.Origin), how));
+                    try { Definitions.ChangeOrigin(doc, target, origin, how); }
                     catch (BlockTreeException ex) { RhinoApp.WriteLine("BlockTree: saved, but " + ex.Message); }
-                    foreach (var (t, before) in serials)
-                        if (t.Id != Guid.Empty && doc.Objects.FindId(t.Id) is { } o && o.RuntimeSerialNumber != before)
-                            t.Modified = true;
+                    if (how == OriginChange.MoveOrigin)
+                        foreach (var (t, before) in serials)
+                            if (t.Id != Guid.Empty && doc.Objects.FindId(t.Id) is { } o && o.RuntimeSerialNumber != before)
+                                t.Modified = true;
                     changed = true;
                 }
             }
@@ -853,7 +914,7 @@ public static partial class Sessions
         }
 
         ClearUndo(doc, state);
-        doc.Views.Redraw();
+        using (Diagnostics.Time("close: redraw")) doc.Views.Redraw();
         return new CloseResult(name, changed, count);
     }
 

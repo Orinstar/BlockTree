@@ -248,7 +248,7 @@ public static class SessionTests
         Check.Throws<BlockTreeException>(() => Sessions.Save(doc), "building inside its own room");
         Check.Equal(2, Sessions.Levels(doc).Count, "still open");
         Sessions.CloseAll(doc, save: false);
-        doc.Objects.Delete(doc.Objects.GetObjectList(ObjectType.InstanceReference).Single(o => o.Attributes.Name == "loop").Id, true);
+        Check.That(!doc.Objects.GetObjectList(ObjectType.InstanceReference).Any(o => o.Attributes.Name == "loop"), "the refused block is gone with the cancel");
         CheckRestored(doc, s);
     }
 

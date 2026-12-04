@@ -101,12 +101,14 @@ public static partial class Definitions
     internal static void Store(RhinoDoc doc, InstanceDefinition definition, IReadOnlyList<DefinitionItem> items)
     {
         RequireEditable(definition);
-        RequireNoRecursion(doc, definition, items);
-        var prepared = Prepare(doc, items);
-        if (!doc.InstanceDefinitions.ModifyGeometry(definition.Index, prepared.Geometry, prepared.Attributes))
-            throw new BlockTreeException($"Rhino could not change block '{definition.Name}'.");
-        RestoreGroups(doc, doc.InstanceDefinitions[definition.Index], prepared.Groups);
-        ApplyMappings(doc.InstanceDefinitions[definition.Index], items);
+        using (Diagnostics.Time("write: check for recursion")) RequireNoRecursion(doc, definition, items);
+        Prepared prepared;
+        using (Diagnostics.Time("write: prepare geometry and attributes")) prepared = Prepare(doc, items);
+        using (Diagnostics.Time("write: Rhino ModifyGeometry"))
+            if (!doc.InstanceDefinitions.ModifyGeometry(definition.Index, prepared.Geometry, prepared.Attributes))
+                throw new BlockTreeException($"Rhino could not change block '{definition.Name}'.");
+        using (Diagnostics.Time("write: restore groups")) RestoreGroups(doc, doc.InstanceDefinitions[definition.Index], prepared.Groups);
+        using (Diagnostics.Time("write: apply mappings")) ApplyMappings(doc.InstanceDefinitions[definition.Index], items);
     }
 
     /// <summary>A definition's contents with geometry copied, so they outlive a rewrite. Copies run in parallel.</summary>
@@ -173,24 +175,44 @@ public static partial class Definitions
             if (key is not null) to.SetUserString(key, text[key]);
     }
 
+    /// <summary>The blocks that refer to this one and would have to change when its origin moves.</summary>
+    private static List<InstanceDefinition> ContainersOf(InstanceDefinition definition)
+    {
+        var id = definition.Id;
+        return (definition.GetContainers() ?? [])
+            .Where(c => !c.IsDeleted && c.Id != id
+                        && c.GetObjects().Any(o => o.Geometry is InstanceReferenceGeometry r && r.ParentIdefId == id))
+            .ToList();
+    }
+
     /// <summary>
-    /// Moves a definition's origin to <paramref name="origin"/>, given in the definition's own
-    /// coordinates. Its contents shift the opposite way and every placement, in the model and inside
-    /// other blocks, shifts to match, so nothing appears to move.
+    /// Throws, changing nothing, when the origin of this block cannot be changed: the block or one that
+    /// holds it is linked, or otherwise not editable.
     /// </summary>
-    public static void ChangeOrigin(RhinoDoc doc, InstanceDefinition definition, Point3d origin)
+    public static void RequireOriginChangeable(InstanceDefinition definition)
     {
         RequireEditable(definition);
+        foreach (var container in ContainersOf(definition)) RequireEditable(container);
+    }
+
+    /// <summary>
+    /// Changes where a definition's origin is, to <paramref name="origin"/> given in the definition's own
+    /// coordinates. Its contents shift the opposite way in the block, so the block holds the same
+    /// thing around a new point. With <see cref="OriginChange.MoveOrigin"/> every placement, in the
+    /// model and inside other blocks, shifts to match, so nothing appears to move. With
+    /// <see cref="OriginChange.MoveObjects"/> the placements stay and the objects move with the contents
+    /// instead: the new point lands where the old origin was. Texture mappings follow their objects.
+    /// </summary>
+    public static void ChangeOrigin(RhinoDoc doc, InstanceDefinition definition, Point3d origin,
+        OriginChange change = OriginChange.MoveOrigin)
+    {
+        // Check everything that has to change before changing any of it.
+        RequireOriginChangeable(definition);
         var move = Transform.Translation(Point3d.Origin - origin);
         var back = Transform.Translation(origin - Point3d.Origin);
         var id = definition.Id;
         int index = definition.Index;
-        // Check everything that has to change before changing any of it.
-        var containers = (definition.GetContainers() ?? [])
-            .Where(c => !c.IsDeleted && c.Id != id
-                        && c.GetObjects().Any(o => o.Geometry is InstanceReferenceGeometry r && r.ParentIdefId == id))
-            .ToList();
-        foreach (var container in containers) RequireEditable(container);
+        var containers = change == OriginChange.MoveOrigin ? ContainersOf(definition) : [];
 
         using var undo = UndoScope.Begin(doc, "Change block origin");
         var items = Read(doc, definition).Select(item =>
@@ -199,9 +221,16 @@ public static partial class Definitions
                 return item with { Geometry = new InstanceReferenceGeometry(nested.ParentIdefId, move * nested.Xform) };
             var geometry = item.Geometry.Duplicate();
             geometry.Transform(move);
-            return item with { Geometry = geometry };
+            // A texture mapping is placed relative to the object, so it moves with it.
+            return item with
+            {
+                Geometry = geometry,
+                Mappings = item.Mappings?.Select(m => m with { ObjectTransform = move * m.ObjectTransform }).ToList(),
+                RemapMappings = item.Mappings is not null,
+            };
         }).ToList();
         Store(doc, definition, items);
+        if (change == OriginChange.MoveObjects) return;
 
         foreach (var container in containers)
         {

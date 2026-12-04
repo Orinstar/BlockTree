@@ -26,13 +26,17 @@ public static partial class Sessions
     }
 
     /// <summary>Moves a block's origin; every placement stays where it is.</summary>
-    private sealed record OriginOp(Guid Definition, Point3d Origin) : IUndoOp
+    private sealed record OriginOp(Guid Definition, Point3d Origin, OriginChange Change = OriginChange.MoveOrigin) : IUndoOp
     {
         public IUndoOp Apply(RhinoDoc doc)
         {
             if (doc.InstanceDefinitions.FindId(Definition) is { } definition)
-                Definitions.ChangeOrigin(doc, definition, Origin);
-            return new OriginOp(Definition, Point3d.Origin - (Origin - Point3d.Origin));
+            {
+                // Undo runs inside Rhino's own undo: a refusal is said, never thrown into it.
+                try { Definitions.ChangeOrigin(doc, definition, Origin, Change); }
+                catch (BlockTreeException ex) { RhinoApp.WriteLine("BlockTree: " + ex.Message); }
+            }
+            return new OriginOp(Definition, Point3d.Origin - (Origin - Point3d.Origin), Change);
         }
     }
 

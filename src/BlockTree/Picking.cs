@@ -93,7 +93,13 @@ public static class Picking
                 return context.PickFrustumTest(location, out depth, out _);
             default:
                 var meshes = member.GetMeshes(MeshType.Render);
-                if (meshes is null || meshes.Length == 0) { depth = 0; return true; } // no mesh yet: the box decides
+                if (meshes is null || meshes.Length == 0)
+                {
+                    // No mesh yet, so only the bounding box decides. That is a weaker hit than a curve or a mesh
+                    // really under the point, and ranks behind them whatever their depth.
+                    depth = double.MinValue / 2;
+                    return true;
+                }
                 bool hit = false;
                 foreach (var mesh in meshes)
                 {

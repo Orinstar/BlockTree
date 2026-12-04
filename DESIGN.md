@@ -128,3 +128,29 @@ not show them after a reopen until then.
 ## 8. Several plugins
 
 See [PLUGINS.md](PLUGINS.md).
+
+
+## What Cancel discards (1.7.0)
+
+Cancelling a level discards everything that happened at that level, not only the temporary copies: objects drawn,
+pasted or copied while it was open are removed too, as are copies made by moving objects out of an inner level that
+was saved. Before 1.7.0 they stayed in the model as loose objects, and in a nested edit the ones drawn in a cancelled
+inner level were taken into the block above when that was saved. Blocks made for a unique save of an inner level are
+deleted when the outer level is cancelled and nothing uses them. Marks that Make unique put on the levels above are
+taken back when the level that put them there is cancelled. Group levels see changes to an object's attributes, so
+Cancel reverts them and Save counts them.
+
+## Recovery without the plugin loaded (1.7.0)
+
+A session record in a file that no copy of BlockTree is keeping alive was left by a session that was cut short.
+`IsOpenElsewhere` no longer reports it, and the next `Open` recovers the document first, so a plugin that loaded after
+the file was opened does not refuse every edit.
+
+## Moving the origin (1.7.0)
+
+`OriginChange.MoveOrigin` (the default) changes where the origin is and leaves everything where it is on screen: the
+contents shift in the block and every placement shifts to match. `OriginChange.MoveObjects` shifts the contents the
+same way and leaves the placements, so the objects move and the picked point lands where the origin was. Either way a
+texture mapping moves with its object. A block whose origin cannot be changed (it, or a block holding it, is linked)
+is found out when the level is saved, before anything changes, and undoing an origin move reports a refusal instead of
+throwing into Rhino's undo.
